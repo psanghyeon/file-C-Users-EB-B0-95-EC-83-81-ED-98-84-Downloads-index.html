@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로또 번호 추첨기</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #66707c;
+    --line: #e2e6eb; --accent: #1f5fbf; --accent-text: #ffffff; --disabled: #c9ced6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151a; --card: #1b2027; --text: #e8ebef; --muted: #98a2ae;
+      --line: #2c333c; --accent: #5b9bf0; --accent-text: #0b1220; --disabled: #3a424d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    line-height: 1.5;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: .9rem; margin: 0 0 20px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  .meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .9rem; color: var(--muted); margin-bottom: 12px; }
+  .meta strong { color: var(--text); }
+  .game { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .game:first-of-type { border-top: 0; }
+  .label { width: 22px; font-weight: 700; color: var(--muted); flex: none; }
+  .balls { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ball {
+    width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+    font-weight: 700; font-size: .95rem; color: #fff; font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 1px rgba(0,0,0,.35);
+  }
+  .b1 { background: #e0a400; } .b2 { background: #2f7fd1; } .b3 { background: #d64545; }
+  .b4 { background: #6b7480; } .b5 { background: #2f9e57; }
+  .empty { color: var(--muted); text-align: center; padding: 28px 0; }
+  .actions { display: flex; gap: 8px; margin-top: 12px; }
+  button {
+    font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--card);
+    color: var(--text); padding: 10px 14px; cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; flex: 1; }
+  button:disabled { background: var(--disabled); border-color: var(--disabled); color: var(--muted); cursor: not-allowed; }
+  .note { font-size: .82rem; color: var(--muted); margin: 8px 0 0; }
+  h2 { font-size: 1rem; margin: 0 0 8px; }
+  .hist-item { padding: 10px 0; border-top: 1px solid var(--line); }
+  .hist-item:first-of-type { border-top: 0; }
+  .hist-head { font-size: .85rem; color: var(--muted); margin-bottom: 6px; }
+  .hist-item .ball { width: 28px; height: 28px; font-size: .78rem; }
+  .hist-item .game { padding: 3px 0; border: 0; }
+  .hist-item .label { width: 18px; font-size: .8rem; }
+  .small-link { background: none; border: 0; color: var(--muted); text-decoration: underline; padding: 0; font-size: .82rem; }
+  @media (max-width: 380px) { .ball { width: 34px; height: 34px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>로또 번호 추첨기</h1>
+  <p class="sub">5,000원권(5게임) · 매주 1장 · 1~45 중 6개 숫자</p>
+
+  <section class="card" aria-live="polite">
+    <div class="meta">
+      <span>이번 주 추첨일(토요일): <strong id="drawDate"></strong></span>
+      <span id="status"></span>
+    </div>
+    <div id="ticket"></div>
+    <div class="actions">
+      <button id="drawBtn" class="primary" type="button">이번 주 5,000원권 뽑기</button>
+      <button id="copyBtn" type="button" hidden>복사</button>
+    </div>
+    <p class="note">주 기준: 일요일~토요일. 같은 주에는 한 번만 뽑을 수 있으며, 다음 주(일요일)부터 다시 뽑을 수 있습니다. 날짜는 한국 표준시(KST) 기준입니다.</p>
+  </section>
+
+  <section class="card">
+    <h2>지난 기록</h2>
+    <div id="history"></div>
+    <p class="note">기록은 이 브라우저(localStorage)에만 저장됩니다. <button id="clearBtn" class="small-link" type="button">기록 전체 삭제</button></p>
+  </section>
+
+  <p class="note">번호는 브라우저의 암호학적 난수(crypto.getRandomValues)로 무작위 추출하며, 모든 조합의 당첨 확률은 동일합니다. 당첨을 보장하지 않습니다.</p>
+</main>
+
+<script>
+(function () {
+  var KEY = 'lotto-weekly-v1';
+  var GAMES = 5;            // 5,000원 = 5게임 (1게임 1,000원)
+  var LABELS = ['A', 'B', 'C', 'D', 'E'];
+
+  function load() {
+    try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
+  }
+  function save(data) {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch (e) { return false; }
+  }
+
+  // 한국 시간 기준 이번 주(일~토)의 토요일 날짜 (YYYY-MM-DD)
+  function weekSaturdayKST(now) {
+    var parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(now);
+    var p = {};
+    parts.forEach(function (x) { p[x.type] = x.value; });
+    var d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
+    var weekday = d.getUTCDay();                 // 일=0 ... 토=6
+    d.setUTCDate(d.getUTCDate() + (6 - weekday));
+    return d.toISOString().slice(0, 10);
+  }
+
+  // 0 이상 max 미만의 편향 없는 난수
+  function randInt(max) {
+    var buf = new Uint32Array(1);
+    var limit = Math.floor(4294967296 / max) * max;
+    do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+    return buf[0] % max;
+  }
+
+  function oneGame() {
+    var pool = [];
+    for (var i = 1; i <= 45; i++) pool.push(i);
+    var picked = [];
+    for (var k = 0; k < 6; k++) picked.push(pool.splice(randInt(pool.length), 1)[0]);
+    return picked.sort(function (a, b) { return a - b; });
+  }
+
+  function newTicket() {
+    var games = [];
+    for (var g = 0; g < GAMES; g++) games.push(oneGame());
+    return games;
+  }
+
+  function ballClass(n) {
+    return 'b' + (n <= 10 ? 1 : n <= 20 ? 2 : n <= 30 ? 3 : n <= 40 ? 4 : 5);
+  }
+
+  function renderGames(games) {
+    var frag = document.createDocumentFragment();
+    games.forEach(function (nums, i) {
+      var row = document.createElement('div');
+      row.className = 'game';
+      var label = document.createElement('span');
+      label.className = 'label';
+      label.textContent = LABELS[i];
+      var balls = document.createElement('div');
+      balls.className = 'balls';
+      nums.forEach(function (n) {
+        var b = document.createElement('span');
+        b.className = 'ball ' + ballClass(n);
+        b.textContent = n;
+        balls.appendChild(b);
+      });
+      row.appendChild(label);
+      row.appendChild(balls);
+      frag.appendChild(row);
+    });
+    return frag;
+  }
+
+  var el = {
+    drawDate: document.getElementById('drawDate'),
+    status: document.getElementById('status'),
+    ticket: document.getElementById('ticket'),
+    drawBtn: document.getElementById('drawBtn'),
+    copyBtn: document.getElementById('copyBtn'),
+    history: document.getElementById('history'),
+    clearBtn: document.getElementById('clearBtn')
+  };
+
+  function render() {
+    var data = load();
+    var week = weekSaturdayKST(new Date());
+    el.drawDate.textContent = week;
+    el.ticket.textContent = '';
+
+    var current = data[week];
+    if (current) {
+      el.ticket.appendChild(renderGames(current));
+      el.status.textContent = '이번 주 발행 완료';
+      el.drawBtn.disabled = true;
+      el.drawBtn.textContent = '이번 주는 이미 뽑았습니다';
+      el.copyBtn.hidden = false;
+    } else {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '아직 이번 주 번호를 뽑지 않았습니다.';
+      el.ticket.appendChild(empty);
+      el.status.textContent = '미발행';
+      el.drawBtn.disabled = false;
+      el.drawBtn.textContent = '이번 주 5,000원권 뽑기';
+      el.copyBtn.hidden = true;
+    }
+
+    el.history.textContent = '';
+    var past = Object.keys(data).filter(function (k) { return k !== week; }).sort().reverse();
+    if (!past.length) {
+      var none = document.createElement('div');
+      none.className = 'empty';
+      none.textContent = '지난 기록이 없습니다.';
+      el.history.appendChild(none);
+    }
+    past.forEach(function (k) {
+      var item = document.createElement('div');
+      item.className = 'hist-item';
+      var head = document.createElement('div');
+      head.className = 'hist-head';
+      head.textContent = '추첨일 ' + k;
+      item.appendChild(head);
+      item.appendChild(renderGames(data[k]));
+      el.history.appendChild(item);
+    });
+  }
+
+  el.drawBtn.addEventListener('click', function () {
+    var data = load();
+    var week = weekSaturdayKST(new Date());
+    if (data[week]) { render(); return; }
+    data[week] = newTicket();
+    if (!save(data)) {
+      alert('이 브라우저에서는 기록을 저장할 수 없어, 새로고침하면 같은 주에 다시 뽑을 수 있습니다.');
+      el.ticket.textContent = '';
+      el.ticket.appendChild(renderGames(data[week]));
+      el.drawBtn.disabled = true;
+      el.copyBtn.hidden = false;
+      return;
+    }
+    render();
+  });
+
+  el.copyBtn.addEventListener('click', function () {
+    var data = load();
+    var week = weekSaturdayKST(new Date());
+    var games = data[week];
+    if (!games) return;
+    var text = '[로또 6/45 5,000원권] 추첨일 ' + week + '\n' + games.map(function (nums, i) {
+      return LABELS[i] + '  ' + nums.map(function (n) { return String(n).padStart(2, '0'); }).join(' ');
+    }).join('\n');
+    var done = function () { el.copyBtn.textContent = '복사됨'; setTimeout(function () { el.copyBtn.textContent = '복사'; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { window.prompt('복사해 주세요', text); });
+    } else {
+      window.prompt('복사해 주세요', text);
+    }
+  });
+
+  el.clearBtn.addEventListener('click', function () {
+    if (confirm('저장된 모든 기록(이번 주 번호 포함)을 삭제합니다. 삭제하면 이번 주에도 다시 뽑을 수 있습니다. 계속할까요?')) {
+      try { localStorage.removeItem(KEY); } catch (e) {}
+      render();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
